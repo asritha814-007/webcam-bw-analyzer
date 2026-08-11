@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Hand-Controlled Morphing Cube</title>
+  <style>
+    :root {
+      --bg: #0a0a0c;
+      --surface: #141418;
+      --border: #2a2a32;
+      --text: #eeeef2;
+      --muted: #8a8a96;
+      --accent: #6ee7ff;
+      --warn: #ff6b6b;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+
+    header {
+      padding: 1rem 1.5rem;
+      border-bottom: 1px solid var(--border);
+    }
+
+    header h1 { font-size: 1.2rem; font-weight: 600; }
+    header p { color: var(--muted); font-size: 0.85rem; margin-top: 0.2rem; }
+
+    main {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+      padding: 1rem 1.5rem 1.5rem;
+      max-width: 1400px;
+      margin: 0 auto;
+    }
+
+    @media (max-width: 900px) {
+      main { grid-template-columns: 1fr; }
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    .panel-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0.65rem 1rem;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.75rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+
+    .feed-wrap {
+      position: relative;
+      background: #000;
+      aspect-ratio: 4 / 3;
+    }
+
+    #webcam {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transform: scaleX(-1);
+    }
+
+    #overlay {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      transform: scaleX(-1);
+      pointer-events: none;
+    }
+
+    .feed-placeholder {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      color: var(--muted);
+      text-align: center;
+      padding: 1.5rem;
+      background: #000;
+    }
+
+    .feed-placeholder.hidden { display: none; }
+
+    #threeCanvas {
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      display: block;
+      background: radial-gradient(circle at 50% 40%, #1a1a24, #08080c);
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      padding: 0.85rem 1rem;
+      border-top: 1px solid var(--border);
+    }
+
+    button {
+      background: #fff;
+      color: #111;
+      border: none;
+      border-radius: 8px;
+      padding: 0.55rem 1rem;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button:disabled { opacity: 0.35; cursor: not-allowed; }
+    button.secondary {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+
+    .status {
+      padding: 0 1rem 0.85rem;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    .status.error { color: var(--warn); }
+    .status.ok { color: var(--accent); }
+
+    .detect-list {
+      padding: 0.85rem 1rem 1rem;
+      border-top: 1px solid var(--border);
+      min-height: 90px;
+    }
+
+    .detect-list h3 {
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--muted);
+      margin-bottom: 0.5rem;
+    }
+
+    .tag {
+      display: inline-block;
+      background: #1e1e26;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 0.25rem 0.65rem;
+      font-size: 0.75rem;
+      margin: 0 0.35rem 0.35rem 0;
+    }
+
+    .tag.active {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .hint {
+      padding: 0.65rem 1rem;
+      font-size: 0.78rem;
+      color: var(--muted);
+      border-top: 1px solid var(--border);
+      line-height: 1.45;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Hand-Controlled Morphing Cube</h1>
+    <p>Move your hands in front of the camera — the cube changes shape, size, and rotation with you.</p>
+  </header>
+
+  <main>
+    <section class="panel">
+      <div class="panel-head">
+        <span>Webcam + hand detection</span>
+        <span id="camState">Off</span>
+      </div>
+      <div class="feed-wrap">
+        <video id="webcam" autoplay playsinline muted></video>
+        <canvas id="overlay"></canvas>
+        <div class="feed-placeholder" id="placeholder">
+          <p>Camera is off</p>
+          <p style="font-size:0.8rem">Click <strong>Start camera</strong> below.<br>Use <strong>http://localhost:8080</strong> (not the file directly).</p>
+        </div>
+      </div>
+      <div class="controls">
+        <button id="startBtn">Start camera</button>
+        <button id="stopBtn" class="secondary" disabled>Stop</button>
+      </div>
+      <p class="status" id="status">Ready. Allow camera access when prompted.</p>
+      <div class="detect-list">
+        <h3>Detected</h3>
+        <div id="detectTags"><span class="tag">Waiting for camera…</span></div>
+      </div>
+      <p class="hint">
+        Open palm → cube expands · Pinch thumb &amp; index → cube shrinks ·
+        Move hand → cube rotates · Spread fingers → cube morphs outward
+      </p>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <span>3D morphing cube</span>
+        <span id="gestureLabel">Idle</span>
+      </div>
+      <canvas id="threeCanvas"></canvas>
+      <div class="detect-list">
+        <h3>Hand signals</h3>
+        <div id="signalTags">
+          <span class="tag">Scale: —</span>
+          <span class="tag">Spread: —</span>
+          <span class="tag">Pinch: —</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "@mediapipe/tasks-vision": "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm"
+    }
+  }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
+
+    const video = document.getElementById('webcam');
+    const overlay = document.getElementById('overlay');
+    const overlayCtx = overlay.getContext('2d');
+    const threeCanvas = document.getElementById('threeCanvas');
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const statusEl = document.getElementById('status');
+    const camStateEl = document.getElementById('camState');
+    const placeholder = document.getElementById('placeholder');
+    const detectTags = document.getElementById('detectTags');
+    const signalTags = document.getElementById('signalTags');
+    const gestureLabel = document.getElementById('gestureLabel');
+
+    let stream = null;
+    let running = false;
+    let detectRaf = null;
+    let handLandmarker = null;
+    let modelReady = false;
+
+    // --- Three.js setup ---
+    const renderer = new THREE.WebGLRenderer({ canvas: threeCanvas, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    const scene = new THREE.Scene();
+    const camera3d = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+    camera3d.position.set(0, 0, 6);
+
+    const ambient = new THREE.AmbientLight(0xffffff, 0.55);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.1);
+    dirLight.position.set(3, 4, 5);
+    scene.add(ambient, dirLight);
+
+    const SEG = 5;
+    const geometry = new THREE.BoxGeometry(2, 2, 2, SEG, SEG, SEG);
+    const originalPositions = Float32Array.from(geometry.attributes.position.array);
+    const material = new THREE.MeshStandardMaterial({
+      color: 0x6ee7ff,
+      metalness: 0.35,
+      roughness: 0.35,
+      flatShading: false
+    });
+    const cube = new THREE.Mesh(geometry, material);
+    scene.add(cube);
+
+    const wire = new THREE.LineSegments(
+      new THREE.EdgesGeometry(geometry, 15),
+      new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.25 })
+    );
+    cube.add(wire);
+
+    const handState = {
+      scale: 1,
+      spread: 0,
+      pinch: 1,
+      rotX: 0,
+      rotY: 0,
+      deform: 0,
+      gesture: 'Idle'
+    };
+
+    function resizeThree() {
+      const w = threeCanvas.clientWidth;
+      const h = threeCanvas.clientHeight || w * 0.75;
+      renderer.setSize(w, h, false);
+      camera3d.aspect = w / h;
+      camera3d.updateProjectionMatrix();
+    }
+
+    function resetVertices() {
+      const pos = geometry.attributes.position.array;
+      for (let i = 0; i < pos.length; i++) pos[i] = originalPositions[i];
+    }
+
+    function deformCube(fingers, spread, deformStrength) {
+      resetVertices();
+      const pos = geometry.attributes.position.array;
+      if (!fingers || fingers.length === 0) return;
+
+      const mapped = fingers.map((f) => ({
+        x: (0.5 - f.x) * 3.5,
+        y: (0.5 - f.y) * 3.5,
+        z: f.z * -3
+      }));
+
+      for (let i = 0; i < pos.length; i += 3) {
+        let vx = pos[i], vy = pos[i + 1], vz = pos[i + 2];
+        let dx = 0, dy = 0, dz = 0;
+        for (const f of mapped) {
+          const d = Math.hypot(vx - f.x, vy - f.y, vz - f.z);
+          const w = Math.exp(-d * 0.65) * deformStrength;
+          dx += (f.x - vx) * w;
+          dy += (f.y - vy) * w;
+          dz += (f.z - vz) * w;
+        }
+        pos[i] = vx + dx;
+        pos[i + 1] = vy + dy;
+        pos[i + 2] = vz + dz;
+      }
+      geometry.attributes.position.needsUpdate = true;
+      geometry.computeVertexNormals();
+      wire.geometry.dispose();
+      cube.remove(wire);
+      const newWire = new THREE.LineSegments(
+        new THREE.EdgesGeometry(geometry, 15),
+        new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.25 })
+      );
+      cube.add(newWire);
+    }
+
+    function animateThree() {
+      requestAnimationFrame(animateThree);
+      cube.rotation.x += (handState.rotX - cube.rotation.x) * 0.12;
+      cube.rotation.y += (handState.rotY - cube.rotation.y) * 0.12;
+      const s = handState.scale;
+      cube.scale.set(s, s, s);
+      renderer.render(scene, camera3d);
+    }
+
+    resizeThree();
+    window.addEventListener('resize', resizeThree);
+    animateThree();
+
+    // --- MediaPipe ---
+    async function loadHandModel() {
+      setStatus('Loading hand detection model…');
+      try {
+        const vision = await FilesetResolver.forVisionTasks(
+          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'
+        );
+        handLandmarker = await HandLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath:
+              'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+            delegate: 'GPU'
+          },
+          runningMode: 'VIDEO',
+          numHands: 2
+        });
+        modelReady = true;
+        setStatus('Model loaded. Click Start camera.', false, true);
+      } catch (err) {
+        setStatus(`Model failed to load: ${err.message}. Check internet connection.`, true);
+      }
+    }
+
+    function dist(a, b) {
+      return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+    }
+
+    function fingerExtended(tip, pip, wrist) {
+      return dist(tip, wrist) > dist(pip, wrist) * 1.05;
+    }
+
+    function analyzeHand(landmarks) {
+      const wrist = landmarks[0];
+      const thumb = landmarks[4];
+      const index = landmarks[8];
+      const middle = landmarks[12];
+      const ring = landmarks[16];
+      const pinky = landmarks[20];
+
+      const spread = dist(thumb, pinky);
+      const pinch = dist(thumb, index);
+      const extIndex = fingerExtended(index, landmarks[6], wrist);
+      const extMiddle = fingerExtended(middle, landmarks[10], wrist);
+      const extRing = fingerExtended(ring, landmarks[14], wrist);
+      const extPinky = fingerExtended(pinky, landmarks[18], wrist);
+      const extended = [extIndex, extMiddle, extRing, extPinky].filter(Boolean).length;
+
+      let gesture = 'Neutral';
+      if (pinch < 0.06) gesture = 'Pinch';
+      else if (spread > 0.22 && extended >= 3) gesture = 'Open palm';
+      else if (extended <= 1 && spread < 0.12) gesture = 'Fist';
+      else if (extended >= 2) gesture = 'Spread fingers';
+
+      return {
+        wrist, thumb, index, middle, ring, pinky,
+        spread, pinch, gesture, extended,
+        fingers: [thumb, index, middle, ring, pinky]
+      };
+    }
+
+    function drawHands(results) {
+      overlayCtx.clearRect(0, 0, overlay.width, overlay.height);
+      if (!results.landmarks) return;
+
+      const colors = ['#6ee7ff', '#ff9f6e'];
+      results.landmarks.forEach((landmarks, idx) => {
+        const color = colors[idx % colors.length];
+        overlayCtx.fillStyle = color;
+        overlayCtx.strokeStyle = color;
+        overlayCtx.lineWidth = 2;
+
+        for (const lm of landmarks) {
+          overlayCtx.beginPath();
+          overlayCtx.arc(lm.x * overlay.width, lm.y * overlay.height, 4, 0, Math.PI * 2);
+          overlayCtx.fill();
+        }
+
+        const edges = [
+          [0,1],[1,2],[2,3],[3,4],
+          [0,5],[5,6],[6,7],[7,8],
+          [0,9],[9,10],[10,11],[11,12],
+          [0,13],[13,14],[14,15],[15,16],
+          [0,17],[17,18],[18,19],[19,20],
+          [5,9],[9,13],[13,17]
+        ];
+        for (const [a, b] of edges) {
+          overlayCtx.beginPath();
+          overlayCtx.moveTo(landmarks[a].x * overlay.width, landmarks[a].y * overlay.height);
+          overlayCtx.lineTo(landmarks[b].x * overlay.width, landmarks[b].y * overlay.height);
+          overlayCtx.stroke();
+        }
+      });
+    }
+
+    function updateFromHands(results) {
+      const tags = [];
+      if (!results.landmarks || results.landmarks.length === 0) {
+        handState.gesture = 'No hands';
+        handState.scale += (1 - handState.scale) * 0.05;
+        handState.deform += (0 - handState.deform) * 0.05;
+        detectTags.innerHTML = '<span class="tag">No hands detected — show your hands</span>';
+        gestureLabel.textContent = 'No hands';
+        signalTags.innerHTML =
+          '<span class="tag">Scale: —</span><span class="tag">Spread: —</span><span class="tag">Pinch: —</span>';
+        resetVertices();
+        return;
+      }
+
+      results.handedness.forEach((h, i) => {
+        tags.push(`<span class="tag active">${h[0].categoryName} hand (${Math.round(h[0].score * 100)}%)</span>`);
+      });
+
+      const primary = analyzeHand(results.landmarks[0]);
+      if (results.landmarks.length > 1) {
+        const secondary = analyzeHand(results.landmarks[1]);
+        tags.push(`<span class="tag active">${secondary.gesture}</span>`);
+        handState.rotX = (primary.wrist.y - 0.5) * Math.PI * 1.2 + (secondary.wrist.x - 0.5) * 0.5;
+        handState.rotY = (primary.wrist.x - 0.5) * Math.PI * 1.2 + (secondary.spread - 0.15) * 2;
+        handState.scale = 0.6 + (primary.spread + secondary.spread) * 1.8;
+        handState.deform = Math.max(primary.spread, secondary.spread) * 2.2;
+        deformCube(primary.fingers, primary.spread, handState.deform);
+      } else {
+        tags.push(`<span class="tag active">${primary.gesture}</span>`);
+        tags.push(`<span class="tag active">${primary.extended} fingers up</span>`);
+        handState.rotX = (primary.wrist.y - 0.5) * Math.PI * 1.4;
+        handState.rotY = (primary.wrist.x - 0.5) * Math.PI * 1.4;
+        handState.scale = primary.gesture === 'Pinch'
+          ? 0.45 + primary.pinch * 3
+          : 0.7 + primary.spread * 2.2;
+        handState.deform = primary.spread * 2.5 + (primary.gesture === 'Fist' ? -0.3 : 0);
+        deformCube(primary.fingers, primary.spread, Math.max(0.05, handState.deform));
+      }
+
+      handState.gesture = primary.gesture;
+      detectTags.innerHTML = tags.join('');
+      gestureLabel.textContent = handState.gesture;
+      signalTags.innerHTML =
+        `<span class="tag active">Scale: ${handState.scale.toFixed(2)}</span>` +
+        `<span class="tag active">Spread: ${primary.spread.toFixed(2)}</span>` +
+        `<span class="tag active">Pinch: ${primary.pinch.toFixed(2)}</span>`;
+    }
+
+    function detectionLoop() {
+      if (!running || !handLandmarker) return;
+
+      if (video.videoWidth > 0 && video.videoHeight > 0) {
+        const results = handLandmarker.detectForVideo(video, performance.now());
+        drawHands(results);
+        updateFromHands(results);
+      }
+      detectRaf = requestAnimationFrame(detectionLoop);
+    }
+
+    function setStatus(msg, isError = false, isOk = false) {
+      statusEl.textContent = msg;
+      statusEl.className = 'status' + (isError ? ' error' : isOk ? ' ok' : '');
+    }
+
+    async function startCamera() {
+      if (!window.isSecureContext) {
+        setStatus('Camera blocked: open via http://localhost:8080 (run start-server.bat).', true);
+        return;
+      }
+      if (!modelReady) {
+        setStatus('Hand model still loading — wait a moment…', true);
+        return;
+      }
+
+      setStatus('Requesting camera…');
+      clearError();
+
+      const constraints = [
+        { video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false },
+        { video: { facingMode: 'user' }, audio: false },
+        { video: true, audio: false }
+      ];
+
+      let lastErr = null;
+      for (const c of constraints) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia(c);
+          break;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+
+      if (!stream) {
+        const msg = lastErr?.name === 'NotAllowedError'
+          ? 'Permission denied — click the camera icon in the address bar and allow access.'
+          : lastErr?.name === 'NotFoundError'
+            ? 'No camera found on this device.'
+            : `Camera error: ${lastErr?.message || 'unknown'}`;
+        setStatus(msg, true);
+        return;
+      }
+
+      video.srcObject = stream;
+      video.setAttribute('playsinline', '');
+      video.muted = true;
+
+      try {
+        await video.play();
+      } catch (err) {
+        setStatus(`Video play failed: ${err.message}`, true);
+        return;
+      }
+
+      await waitForVideoReady();
+
+      overlay.width = video.videoWidth;
+      overlay.height = video.videoHeight;
+      placeholder.classList.add('hidden');
+      camStateEl.textContent = 'Live';
+      startBtn.disabled = true;
+      stopBtn.disabled = false;
+      running = true;
+      setStatus(`Camera on (${video.videoWidth}×${video.videoHeight}). Move your hands!`, false, true);
+      detectionLoop();
+    }
+
+    function waitForVideoReady() {
+      return new Promise((resolve) => {
+        if (video.videoWidth > 0) return resolve();
+        video.onloadedmetadata = () => resolve();
+        setTimeout(resolve, 1500);
+      });
+    }
+
+    function clearError() {}
+
+    function stopCamera() {
+      running = false;
+      if (detectRaf) cancelAnimationFrame(detectRaf);
+      if (stream) {
+        stream.getTracks().forEach((t) => t.stop());
+        stream = null;
+      }
+      video.srcObject = null;
+      overlayCtx.clearRect(0, 0, overlay.width, overlay.height);
+      placeholder.classList.remove('hidden');
+      camStateEl.textContent = 'Off';
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+      setStatus('Camera stopped.');
+    }
+
+    startBtn.addEventListener('click', startCamera);
+    stopBtn.addEventListener('click', stopCamera);
+    window.addEventListener('beforeunload', stopCamera);
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setStatus('This browser does not support camera access. Use Chrome or Edge.', true);
+    } else if (!window.isSecureContext) {
+      setStatus('Open via http://localhost:8080 — run start-server.bat in the project folder.', true);
+    }
+
+    loadHandModel();
+  </script>
+</body>
+</html>
