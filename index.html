@@ -263,6 +263,7 @@
 
     let stream = null;
     let running = false;
+    let starting = false;
     let detectRaf = null;
     let handLandmarker = null;
     let modelReady = false;
@@ -528,6 +529,9 @@
     }
 
     async function startCamera() {
+      // A double click (or a slow first camera permission prompt) must not create
+      // a second getUserMedia request for the same physical camera.
+      if (running || starting || stream) return;
       if (!window.isSecureContext) {
         setStatus('Camera blocked: open via http://localhost:8080 (run start-server.bat).', true);
         return;
@@ -537,6 +541,8 @@
         return;
       }
 
+      starting = true;
+      startBtn.disabled = true;
       setStatus('Requesting camera…');
       clearError();
 
@@ -546,48 +552,59 @@
         { video: true, audio: false }
       ];
 
-      let lastErr = null;
-      for (const c of constraints) {
-        try {
-          stream = await navigator.mediaDevices.getUserMedia(c);
-          break;
-        } catch (err) {
-          lastErr = err;
-        }
-      }
-
-      if (!stream) {
-        const msg = lastErr?.name === 'NotAllowedError'
-          ? 'Permission denied — click the camera icon in the address bar and allow access.'
-          : lastErr?.name === 'NotFoundError'
-            ? 'No camera found on this device.'
-            : `Camera error: ${lastErr?.message || 'unknown'}`;
-        setStatus(msg, true);
-        return;
-      }
-
-      video.srcObject = stream;
-      video.setAttribute('playsinline', '');
-      video.muted = true;
-
       try {
+        let lastErr = null;
+        for (const c of constraints) {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia(c);
+            break;
+          } catch (err) {
+            lastErr = err;
+            // Retrying is useful only when a constraint is unsupported. Retrying
+            // NotReadableError ("device in use") just sends duplicate requests.
+            if (err.name !== 'OverconstrainedError' && err.name !== 'NotFoundError') break;
+          }
+        }
+
+        if (!stream) {
+          const msg = lastErr?.name === 'NotAllowedError'
+            ? 'Permission denied — click the camera icon in the address bar and allow access.'
+            : lastErr?.name === 'NotFoundError'
+              ? 'No camera found on this device.'
+              : lastErr?.name === 'NotReadableError'
+                ? 'Camera is busy. Close any camera app or other browser tab, then try again.'
+                : `Camera error: ${lastErr?.message || 'unknown'}`;
+          setStatus(msg, true);
+          return;
+        }
+
+        video.srcObject = stream;
+        video.setAttribute('playsinline', '');
+        video.muted = true;
+
         await video.play();
+
+        await waitForVideoReady();
+
+        overlay.width = video.videoWidth;
+        overlay.height = video.videoHeight;
+        placeholder.classList.add('hidden');
+        camStateEl.textContent = 'Live';
+        stopBtn.disabled = false;
+        running = true;
+        setStatus(`Camera on (${video.videoWidth}×${video.videoHeight}). Move your hands!`, false, true);
+        detectionLoop();
       } catch (err) {
-        setStatus(`Video play failed: ${err.message}`, true);
-        return;
+        setStatus(`Camera could not start: ${err.message}`, true);
+        if (stream) {
+          stream.getTracks().forEach((track) => track.stop());
+          stream = null;
+        }
+        video.srcObject = null;
+      } finally {
+        starting = false;
+        startBtn.disabled = running;
       }
-
-      await waitForVideoReady();
-
-      overlay.width = video.videoWidth;
-      overlay.height = video.videoHeight;
-      placeholder.classList.add('hidden');
-      camStateEl.textContent = 'Live';
-      startBtn.disabled = true;
-      stopBtn.disabled = false;
-      running = true;
-      setStatus(`Camera on (${video.videoWidth}×${video.videoHeight}). Move your hands!`, false, true);
-      detectionLoop();
     }
 
     function waitForVideoReady() {
@@ -601,6 +618,7 @@
     function clearError() {}
 
     function stopCamera() {
+      starting = false;
       running = false;
       if (detectRaf) cancelAnimationFrame(detectRaf);
       if (stream) {
